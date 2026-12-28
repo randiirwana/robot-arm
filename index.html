@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>IoT 3-DoF Robot Arm Control Dashboard</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    body { background-color: #0f172a; color: #f8fafc; margin: 0; padding: 20px; display: flex; justify-content: center; }
+    .container { max-width: 700px; width: 100%; background: #1e293b; border-radius: 16px; padding: 28px; box-shadow: 0 10px 25px rgba(0,0,0,0.4); }
+    h1 { margin-top: 0; font-size: 1.5rem; color: #38bdf8; text-align: center; margin-bottom: 20px; }
+    .status-bar { display: flex; justify-content: space-between; align-items: center; background: #0f172a; padding: 12px 16px; border-radius: 10px; margin-bottom: 12px; border: 1px solid #334155; }
+    .badge { padding: 4px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: bold; }
+    .connected { background: #166534; color: #4ade80; }
+    .disconnected { background: #991b1b; color: #fca5a5; }
+    .alert-danger { background: #7f1d1d; color: #fecaca; border: 1px solid #ef4444; animation: pulse 1.2s infinite; }
+    .alert-safe { background: #14532d; color: #86efac; border: 1px solid #22c55e; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.65; } }
+    .config-box { display: flex; gap: 10px; margin-bottom: 20px; }
+    input[type="text"] { flex: 1; padding: 10px 14px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; font-size: 0.95rem; }
+    button { padding: 10px 16px; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; transition: 0.2s; }
+    .btn-primary { background: #0284c7; color: white; }
+    .btn-primary:hover { background: #0369a1; }
+    .control-group { background: #0f172a; padding: 14px 18px; border-radius: 12px; margin-bottom: 14px; border: 1px solid #334155; }
+    .label-row { display: flex; justify-content: space-between; margin-bottom: 8px; font-weight: 600; }
+    .angle-val { color: #38bdf8; font-family: monospace; font-size: 1.05rem; }
+    .actual-val { color: #94a3b8; font-size: 0.85rem; font-family: monospace; }
+    input[type="range"] { width: 100%; accent-color: #38bdf8; cursor: pointer; height: 8px; }
+    .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 20px; }
+    .btn-preset { background: #334155; color: #e2e8f0; }
+    .btn-preset:hover { background: #475569; }
+    .telemetry-box { margin-top: 20px; background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 12px 16px; font-size: 0.85rem; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Kendali Robot Manipulator 3-DoF + Gripper</h1>
+
+    <div class="status-bar">
+      <span>Status Broker MQTT:</span>
+      <span id="statusBadge" class="badge disconnected">Terputus</span>
+    </div>
+
+    <div id="limitBanner" class="status-bar alert-safe">
+      <span>Status Limit Switch (Pengaman):</span>
+      <strong id="limitText">AMAN</strong>
+    </div>
+
+    <div class="config-box">
+      <input type="text" id="deviceId" value="arm_iot_01" placeholder="Masukkan Device ID ESP32">
+      <button class="btn-primary" onclick="connectMQTT()">Hubungkan</button>
+    </div>
+
+    <!-- Slider Joint 1: Base -->
+    <div class="control-group">
+      <div class="label-row">
+        <span>1. Base / Body (θ₁ - Sumbu Z₀)</span>
+        <span class="angle-val">Target: <span id="val-base">90</span>°</span>
+      </div>
+      <input type="range" id="slider-base" min="0" max="180" value="90" oninput="updateJoint('base', this.value)">
+      <div class="actual-val">Aktual ESP32: <span id="act-base">90</span>°</div>
+    </div>
+
+    <!-- Slider Joint 2: Shoulder -->
+    <div class="control-group">
+      <div class="label-row">
+        <span>2. Shoulder (θ₂ - Sumbu Z₁)</span>
+        <span class="angle-val">Target: <span id="val-shoulder">90</span>°</span>
+      </div>
+      <input type="range" id="slider-shoulder" min="0" max="180" value="90" oninput="updateJoint('shoulder', this.value)">
+      <div class="actual-val">Aktual ESP32: <span id="act-shoulder">90</span>°</div>
+    </div>
+
+    <!-- Slider Joint 3: Elbow -->
+    <div class="control-group">
+      <div class="label-row">
+        <span>3. Elbow / Forearm (θ₃ - Sumbu Z₂)</span>
+        <span class="angle-val">Target: <span id="val-elbow">90</span>°</span>
+      </div>
+      <input type="range" id="slider-elbow" min="0" max="180" value="90" oninput="updateJoint('elbow', this.value)">
+      <div class="actual-val">Aktual ESP32: <span id="act-elbow">90</span>°</div>
+    </div>
+
+    <!-- Slider Joint 4: Gripper -->
+    <div class="control-group">
+      <div class="label-row">
+        <span>4. End-Effector (Gripper)</span>
+        <span class="angle-val">Target: <span id="val-gripper">45</span>°</span>
+      </div>
+      <input type="range" id="slider-gripper" min="0" max="180" value="45" oninput="updateJoint('gripper', this.value)">
+      <div class="actual-val">Aktual ESP32: <span id="act-gripper">45</span>°</div>
+    </div>
+
+    <!-- Tombol Preset -->
+    <div class="presets">
+      <button class="btn-preset" onclick="setPreset(90, 90, 90, 45)">Home Position</button>
+      <button class="btn-preset" onclick="setPreset(45, 135, 60, 20)">Posisi Ambil (Pick)</button>
+      <button class="btn-preset" onclick="setPreset(140, 80, 110, 150)">Posisi Taruh (Place)</button>
+    </div>
+
+    <div class="telemetry-box">
+      <strong>Log Telemetri Terakhir:</strong> <span id="telemetryLog">Menunggu data dari ESP32...</span>
+    </div>
+  </div>
+
+  <script>
+    let client = null;
+    const brokerUrl = 'wss://broker.hivemq.com:8884/mqtt';
+
+    function connectMQTT() {
+      if (client) {
+        client.end();
+      }
+      const badge = document.getElementById('statusBadge');
+      const devId = document.getElementById('deviceId').value.trim();
+      badge.textContent = 'Menghubungkan...';
+      badge.className = 'badge disconnected';
+
+      client = mqtt.connect(brokerUrl);
+
+      client.on('connect', () => {
+        badge.textContent = 'Terhubung (HiveMQ)';
+        badge.className = 'badge connected';
+        // Subscribe ke topik umpan balik telemetri & limit switch dari ESP32
+        client.subscribe(`praktikum/${devId}/state/#`);
+        client.subscribe(`praktikum/${devId}/status/limit`);
+      });
+
+      client.on('message', (topic, message) => {
+        const msg = message.toString();
+        document.getElementById('telemetryLog').textContent = `${topic} => ${msg}`;
+
+        if (topic.endsWith('/status/limit')) {
+          const banner = document.getElementById('limitBanner');
+          const text = document.getElementById('limitText');
+          if (msg === 'LIMIT_REACHED') {
+            banner.className = 'status-bar alert-danger';
+            text.textContent = 'LIMIT REACHED (GERAKAN DIHENTIKAN)';
+          } else {
+            banner.className = 'status-bar alert-safe';
+            text.textContent = 'AMAN';
+          }
+        } else if (topic.endsWith('/state/base')) {
+          document.getElementById('act-base').textContent = msg;
+        } else if (topic.endsWith('/state/shoulder')) {
+          document.getElementById('act-shoulder').textContent = msg;
+        } else if (topic.endsWith('/state/elbow')) {
+          document.getElementById('act-elbow').textContent = msg;
+        } else if (topic.endsWith('/state/gripper')) {
+          document.getElementById('act-gripper').textContent = msg;
+        }
+      });
+
+      client.on('error', (err) => {
+        console.error('MQTT Error:', err);
+        badge.textContent = 'Error Koneksi';
+        badge.className = 'badge disconnected';
+      });
+
+      client.on('close', () => {
+        badge.textContent = 'Terputus';
+        badge.className = 'badge disconnected';
+      });
+    }
+
+    function updateJoint(joint, angle) {
+      document.getElementById(`val-${joint}`).textContent = angle;
+      const devId = document.getElementById('deviceId').value.trim();
+      if (client && client.connected && devId !== '') {
+        const topic = `praktikum/${devId}/cmd/${joint}`;
+        client.publish(topic, angle.toString());
+      }
+    }
+
+    function setPreset(base, shoulder, elbow, gripper) {
+      const joints = { base, shoulder, elbow, gripper };
+      for (const [key, val] of Object.entries(joints)) {
+        document.getElementById(`slider-${key}`).value = val;
+        updateJoint(key, val);
+      }
+    }
+
+    window.onload = connectMQTT;
+  </script>
+</body>
+</html>
